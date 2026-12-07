@@ -69,13 +69,14 @@ input:disabled,select:disabled,textarea:disabled{opacity:.75}
   <section class="card">
     <h2>Fournisseur</h2>
     <div class="g">
+      <label class="f w hide" id="fPickW"><span>Fournisseur déjà utilisé</span><select id="fPick"></select></label>
       <label class="f w"><span>Nom du fournisseur <b>*</b></span><input id="fNom" list="dlF" autocomplete="off" placeholder="ex. Rexel Nice"></label>
       <label class="f w"><span>Adresse</span><input id="fAdr" placeholder="Rue, code postal, ville"></label>
       <label class="f"><span>Téléphone</span><input id="fTel" type="tel"></label>
       <label class="f"><span>E-mail du fournisseur</span><input id="fMail" type="email" inputmode="email" placeholder="pour l'envoi du bon"></label>
     </div>
     <datalist id="dlF"></datalist>
-    <p class="note">Les fournisseurs déjà utilisés se remplissent automatiquement.</p>
+    <p class="note">Chaque fournisseur est mémorisé sur cet appareil à la validation du bon : choisissez-le ensuite dans la liste, ses coordonnées se remplissent seules.</p>
   </section>
 
   <section class="card">
@@ -292,8 +293,12 @@ function sums(){const c=calc({lines,tva:$('tTva').value,acp:$('tAcp').value});do
 $('tTva').onchange=sums;$('tAcp').oninput=sums;
 
 /* ---- fournisseurs mémorisés ---- */
-function drawDl(){$('dlF').innerHTML=Object.keys(fourn).sort().map(n=>`<option value="${esc(n)}">`).join('')}
-$('fNom').addEventListener('change',()=>{const f=fourn[$('fNom').value.trim()];if(!f)return;for(const [id,k] of [['fAdr','adr'],['fTel','tel'],['fMail','mail']])if(!$(id).value)$(id).value=f[k]||''});
+const fKeys=()=>Object.keys(fourn).sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'}));
+function drawDl(){const k=fKeys();$('dlF').innerHTML=k.map(n=>`<option value="${esc(n)}">`).join('');$('fPick').innerHTML=`<option value="">Choisir parmi ${k.length} fournisseur${k.length>1?'s':''} enregistré${k.length>1?'s':''}…</option>`+k.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');$('fPickW').classList.toggle('hide',!k.length)}
+function fillF(name,force){const f=fourn[name];if(!f)return;if(force)$('fNom').value=name;for(const [id,key] of [['fAdr','adr'],['fTel','tel'],['fMail','mail']])if(force||!$(id).value)$(id).value=f[key]||'';draftSave()}
+$('fPick').addEventListener('change',()=>{const n=$('fPick').value;if(n)fillF(n,true);$('fPick').value='';err('')});
+const fMatch=()=>{const v=$('fNom').value.trim().toLowerCase();return fKeys().find(n=>n.toLowerCase()===v)};
+['change','input'].forEach(t=>$('fNom').addEventListener(t,()=>{const n=fMatch();if(n)fillF(n,false)}));
 
 /* ---- photos ---- */
 function addFiles(fs){[...fs].forEach(f=>{if(!f.type.startsWith('image/'))return;const u=URL.createObjectURL(f);const im=new Image();im.onload=()=>{const mx=1800,s=Math.min(1,mx/Math.max(im.naturalWidth,im.naturalHeight));const cv=document.createElement('canvas');cv.width=Math.round(im.naturalWidth*s);cv.height=Math.round(im.naturalHeight*s);const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.drawImage(im,0,0,cv.width,cv.height);photos.push({src:cv.toDataURL('image/jpeg',.82),w:cv.width,h:cv.height});URL.revokeObjectURL(u);drawPh()};im.onerror=()=>{URL.revokeObjectURL(u);err('Cette image ne peut pas être lue (format HEIC ?). Réglez l\'appareil photo sur « Le plus compatible ».')};im.src=u})}
@@ -341,27 +346,26 @@ async function issue(d){const nx=nextNo();d.no=nx.no;let doc;try{doc=buildPdf(wi
   hist.unshift({no:d.no,date:d.dateTxt,f:d.f.nom,mail:d.f.mail,aff:d.a.aff,ot:d.a.ot,ht:c.ht,ttc:c.net,tech:cfg.nom,bl:d.photos.length});LS.set(NS+'hist',hist);
   await idbPut(d.no,blob);issued={no:d.no,blob,d};LS.set(NS+'draft',null);lockState();drawPh();showNo();sendSheet(issued)}
 const fname=no=>'Bon de commande '+no+'.pdf';
-function mailHref(it){const to=it.d.f.mail||'',cc=cfg.compta||'',sub='Bon de commande '+it.no+' - MasterEnergies',body='Bonjour,\n\nVeuillez trouver ci-joint notre bon de commande N° '+it.no+(it.d.a.aff?' (affaire '+it.d.a.aff+')':'')+'.\nMerci de rappeler ce numéro sur votre facture.\n\nCordialement,\n'+cfg.nom+'\nMasterEnergies'+(cfg.tel?'\n'+cfg.tel:'')+(cfg.mail?'\n'+cfg.mail:'');return 'mailto:'+encodeURIComponent(to).replace(/%40/g,'@')+'?'+(cc?'cc='+encodeURIComponent(cc).replace(/%40/g,'@')+'&':'')+'subject='+encodeURIComponent(sub)+'&body='+encodeURIComponent(body)}
+const ccList=()=>String(cfg.compta||'').split(/[,;\s]+/).filter(Boolean);
+function mailHref(it){const to=it.d.f.mail||'',cc=ccList().join(','),sub='Bon de commande '+it.no+' - MasterEnergies',body='Bonjour,\n\nVeuillez trouver ci-joint notre bon de commande N° '+it.no+(it.d.a.aff?' (affaire '+it.d.a.aff+')':'')+'.\nMerci de rappeler ce numéro sur votre facture.\n\nPièce jointe : '+fname(it.no)+'\n\nCordialement,\n'+cfg.nom+'\nMasterEnergies'+(cfg.tel?'\n'+cfg.tel:'')+(cfg.mail?'\n'+cfg.mail:'');return 'mailto:'+encodeURIComponent(to).replace(/%40/g,'@')+'?'+(cc?'cc='+encodeURIComponent(cc).replace(/%40/g,'@')+'&':'')+'subject='+encodeURIComponent(sub)+'&body='+encodeURIComponent(body)}
 function addrRow(lbl,v){return v?`<div class="addr"><span><em>${esc(lbl)}</em>${esc(v)}</span><button type="button" data-cp="${esc(v)}">Copier</button></div>`:''}
 const hEntry=no=>hist.find(h=>h.no===no);
-function sendSheet(it){const file=new File([it.blob],fname(it.no),{type:'application/pdf'});const canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));const he=hEntry(it.no)||{};
-  sheet(`<h3>Bon N° ${esc(it.no)} prêt</h3><p>PDF verrouillé (impression seule)${it.d.photos.length?', avec '+it.d.photos.length+' photo(s) du BL':''}.</p>
-  <h4 class="st">1. Envoyer au fournisseur <small>copie comptabilité</small></h4>
-  ${addrRow('Fournisseur',it.d.f.mail)}${addrRow('Copie comptabilité',cfg.compta)}
-  ${it.d.f.mail?'':'<p class="note" style="color:var(--bad)">Pas d\'e-mail fournisseur : remettez-lui le PDF ou saisissez son adresse dans l\'e-mail.</p>'}
-  <div class="btns">${canShare?'<button class="btn p" type="button" data-share>Partager le PDF (Mail, Gmail…)</button>':''}<a class="btn" href="${esc(mailHref(it))}" target="_blank" rel="noopener">Préparer l'e-mail</a></div>
-  <p class="note">${canShare?'Dans le partage, choisissez votre messagerie puis collez les adresses ci-dessus.':'Avec « Préparer l\'e-mail », joignez le PDF téléchargé avant d\'envoyer.'}</p>
-  <h4 class="st">2. Déposer dans Sinao <small>Achats</small></h4>
-  <div class="btns">${canShare?'<button class="btn p" type="button" data-share>Partager vers Sinao Scan</button>':''}<button class="btn${canShare?'':' p'}" type="button" id="bDl">Télécharger le PDF</button></div>
-  <p class="note">${canShare?'Choisissez l\'application Sinao Scan dans la liste. Si elle n\'apparaît pas, téléchargez le PDF puis importez-le depuis Sinao Scan.':'Téléchargez le PDF puis importez-le dans l\'application Sinao Scan.'}</p>
-  <button class="btn" type="button" id="bSin" style="width:100%;margin-top:10px">${he.sinao?'✓ Déposé dans Sinao':'Marquer comme déposé dans Sinao'}</button>
+function sendSheet(it){const file=new File([it.blob],fname(it.no),{type:'application/pdf'});const canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));const cc=ccList();
+  sheet(`<h3>Bon N° ${esc(it.no)} prêt</h3><p>PDF verrouillé (impression seule)${it.d.photos.length?', avec '+it.d.photos.length+' photo(s) du BL':''}. Deux étapes pour l'envoyer :</p>
+  <h4 class="st">1. Enregistrer le PDF sur l'appareil</h4>
+  <button class="btn p" type="button" id="bDl" style="width:100%">Télécharger le PDF</button>
+  <h4 class="st">2. Envoyer l'e-mail pré-rempli</h4>
+  ${addrRow('Destinataire : fournisseur',it.d.f.mail)}${cc.map(a=>addrRow('Copie',a)).join('')}
+  ${it.d.f.mail?'':'<p class="note" style="color:var(--bad)">Pas d\'e-mail fournisseur : saisissez son adresse dans l\'e-mail.</p>'}
+  <a class="btn p" href="${esc(mailHref(it))}" target="_blank" rel="noopener" style="width:100%">Ouvrir l'e-mail pré-rempli</a>
+  <p class="note"><b>Avant d'envoyer, joignez le PDF</b> : dans l'e-mail, touchez le trombone (« Joindre un fichier »), puis le dossier <b>Téléchargements</b> (ou « Download »), et choisissez « ${esc(fname(it.no))} ». Destinataire, copie, objet et message sont déjà remplis.</p>
+  ${canShare?`<details style="margin-top:10px"><summary class="note" style="cursor:pointer">Autre méthode : partager le PDF</summary><p class="note">Le PDF est joint automatiquement, mais vous devez coller les adresses (boutons « Copier ») et écrire le message.</p><button class="btn" type="button" id="bShare">Partager le PDF</button></details>`:''}
   <div class="msg" id="msg"></div>
   <div class="btns" style="margin-top:6px"><button class="btn" type="button" data-x>Fermer</button></div>`);
-  $('sh').querySelectorAll('[data-share]').forEach(b=>b.onclick=async()=>{try{await navigator.share({files:[file],title:'Bon de commande '+it.no,text:'Bon de commande '+it.no+' - MasterEnergies'});$('msg').textContent='Partage effectué.'}catch(e){if(e.name!=='AbortError')$('msg').textContent='Partage impossible ici : utilisez « Télécharger ».'}});
-  $('bSin').onclick=()=>{const h=hEntry(it.no);if(!h)return;h.sinao=!h.sinao;LS.set(NS+'hist',hist);$('bSin').textContent=h.sinao?'✓ Déposé dans Sinao':'Marquer comme déposé dans Sinao'};
+  if(canShare)$('bShare').onclick=async()=>{try{await navigator.share({files:[file],title:'Bon de commande '+it.no,text:'Bon de commande '+it.no+' - MasterEnergies'});$('msg').textContent='Partage effectué. Vérifiez que l\'e-mail est bien parti.'}catch(e){if(e.name!=='AbortError')$('msg').textContent='Partage impossible ici : utilisez les étapes 1 et 2.'}};
   $('bDl').onclick=()=>save(it.blob,fname(it.no))}
 async function save(blob,name){const m=$('msg');try{if(dl){await dl.save({filename:name,data:blob});if(m)m.textContent='Fichier enregistré.';return}}catch(e){if(m)m.textContent=e&&e.code==='declined'?'Téléchargement annulé.':'Téléchargement impossible ici.';return}
-  try{const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);if(m)m.textContent='Téléchargement lancé.'}catch(e){if(m)m.textContent='Téléchargement impossible ici.'}}
+  try{const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);if(m)m.textContent='PDF enregistré dans Téléchargements. Passez à l\'étape 2.'}catch(e){if(m)m.textContent='Téléchargement impossible ici.'}}
 $('bSend').onclick=()=>issued&&sendSheet(issued);
 $('bNew').onclick=()=>resetForm(false);
 
@@ -377,21 +381,24 @@ function openCfg(){const locked=hist.length>0||!!PR.ini;const P=PR.postes;sheet(
   ${P?'':`<label class="f"><span>Initiales (préfixe du N°) <b>*</b></span><input id="sIni" value="${esc(cfg.ini)}" maxlength="4" style="text-transform:uppercase" ${locked?'disabled':''}></label>`}
   <label class="f"><span>Téléphone</span><input id="sTel" type="tel" value="${esc(cfg.tel)}"></label>
   <label class="f w"><span>E-mail</span><input id="sMail" type="email" value="${esc(cfg.mail)}"></label>
-  <label class="f w"><span>E-mail comptabilité (en copie)</span><input id="sCpt" type="email" value="${esc(cfg.compta)}"></label></div>
+  <label class="f w"><span>E-mail(s) en copie (séparés par une virgule)</span><input id="sCpt" type="email" value="${esc(cfg.compta)}"></label></div>
   <p class="note">${P?'Chaque ordinateur du bureau doit avoir son propre poste : deux ordinateurs sur le même poste pourraient produire le même numéro.'+(hist.length?' Le poste est figé car des bons ont déjà été émis.':''):PR.ini?'Préfixe des numéros réservé à cette version : '+esc(PR.ini)+'.':locked?'Les initiales sont figées car des bons ont déjà été émis.':'Chaque technicien doit avoir des initiales différentes.'}</p>
   <div class="msg" id="msg" style="color:var(--bad)"></div>
-  <div class="btns"><button class="btn" type="button" data-x>Annuler</button><button class="btn ok" type="button" id="sOk">Enregistrer</button></div>`);
+  <div class="btns"><button class="btn" type="button" data-x>Annuler</button><button class="btn ok" type="button" id="sOk">Enregistrer</button></div>
+  <h4 class="st">Fournisseurs enregistrés <small>${fKeys().length}</small></h4>
+  <ul class="hl" id="fList">${fKeys().map(n=>`<li><div><b>${esc(n)}</b><small>${esc(fourn[n].mail||'pas d\'e-mail')}${fourn[n].tel?' · '+esc(fourn[n].tel):''}</small></div><button class="btn" type="button" data-fdel="${esc(n)}" style="min-height:44px">Supprimer</button></li>`).join('')||'<li>Aucun pour l\'instant : ils s\'ajoutent à la validation de chaque bon.</li>'}</ul>`);
+  $('fList').onclick=e=>{const n=e.target.dataset.fdel;if(n===undefined)return;delete fourn[n];LS.set('bc.fourn',fourn);drawDl();e.target.closest('li').remove()};
   if(P&&!hist.length){const fill=()=>{const x=P.find(q=>q.ini===$('sIni').value)||{};$('sNom').value=x.nom||'';$('sTel').value=x.tel||'';$('sMail').value=x.mail||''};$('sIni').onchange=fill;if(!cfg.nom)fill()}
   $('sOk').onclick=()=>{const ini=($('sIni').value||'').trim().toUpperCase().replace(/[^A-Z]/g,'');const nom=$('sNom').value.trim();if(!nom||ini.length<2||ini.length>4){$('msg').textContent='Nom et initiales (2 à 4 lettres) obligatoires.';return}
-    cfg={nom,ini:PR.ini||(hist.length?cfg.ini:ini),tel:$('sTel').value.trim(),mail:$('sMail').value.trim(),compta:$('sCpt').value.trim(),ok:true};LS.set(NS+'cfg',cfg);$('sigWho').textContent=cfg.nom;showNo();closeSheet()}}
+    cfg={nom,ini:PR.ini||(hist.length?cfg.ini:ini),tel:$('sTel').value.trim(),mail:$('sMail').value.trim(),compta:$('sCpt').value.replace(/\s+/g,'').replace(/;/g,','),ok:true};LS.set(NS+'cfg',cfg);$('sigWho').textContent=cfg.nom;showNo();closeSheet()}}
 $('bCfg').onclick=openCfg;
 
-function openHist(){const todo=hist.filter(h=>!h.sinao).length;sheet(`<h3>Historique</h3><p>${hist.length} bon(s) émis sur cet appareil${todo?' · <b style="color:var(--bad)">'+todo+' à déposer dans Sinao</b>':''}.</p>
-  <ul class="hl">${hist.map((h,i)=>`<li><div><b>${esc(h.no)}</b><small>${esc(h.date)} · ${esc(h.f)}${h.aff?' · '+esc(h.aff):''}${h.bl?'':' · sans BL'} · ${h.sinao?'Sinao ✓':'<span style="color:var(--bad)">Sinao à faire</span>'}</small></div><span class="m">${esc(eurH(h.ttc))}</span><button class="btn" type="button" data-pdf="${i}" style="min-height:44px">Ouvrir</button></li>`).join('')||'<li>Aucun bon pour l\'instant.</li>'}</ul>
+function openHist(){sheet(`<h3>Historique</h3><p>${hist.length} bon(s) émis sur cet appareil.</p>
+  <ul class="hl">${hist.map((h,i)=>`<li><div><b>${esc(h.no)}</b><small>${esc(h.date)} · ${esc(h.f)}${h.aff?' · '+esc(h.aff):''}${h.bl?'':' · sans BL'}</small></div><span class="m">${esc(eurH(h.ttc))}</span><button class="btn" type="button" data-pdf="${i}" style="min-height:44px">Ouvrir</button></li>`).join('')||'<li>Aucun bon pour l\'instant.</li>'}</ul>
   <div class="msg" id="msg"></div>
   <div class="btns" style="margin-top:12px">${hist.length?'<button class="btn" type="button" id="bCsv">Exporter le registre (CSV)</button>':''}<button class="btn" type="button" data-x>Fermer</button></div>`);
   $('sh').querySelectorAll('[data-pdf]').forEach(b=>b.onclick=async()=>{const h=hist[+b.dataset.pdf];const bl=await idbGet(h.no);if(bl)sendSheet({no:h.no,blob:bl,d:{photos:Array(h.bl||0),f:{mail:h.mail||'',nom:h.f},a:{aff:h.aff}}});else $('msg').textContent='PDF introuvable sur cet appareil.'});
-  if($('bCsv'))$('bCsv').onclick=()=>{const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const rows=[['N° bon','Date','Émis par','Fournisseur','E-mail fournisseur','Affaire','N° OT','Total HT','Net TTC','Photos BL','Déposé Sinao']].concat(hist.map(h=>[h.no,h.date,h.tech,h.f,h.mail,h.aff,h.ot,String(h.ht.toFixed(2)).replace('.',','),String(h.ttc.toFixed(2)).replace('.',','),h.bl,h.sinao?'oui':'non']));save(new Blob(['﻿'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv'}),'Registre bons de commande '+(cfg.ini||'')+'.csv')}}
+  if($('bCsv'))$('bCsv').onclick=()=>{const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const rows=[['N° bon','Date','Émis par','Fournisseur','E-mail fournisseur','Affaire','N° OT','Total HT','Net TTC','Photos BL']].concat(hist.map(h=>[h.no,h.date,h.tech,h.f,h.mail,h.aff,h.ot,String(h.ht.toFixed(2)).replace('.',','),String(h.ttc.toFixed(2)).replace('.',','),h.bl]));save(new Blob(['﻿'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv'}),'Registre bons de commande '+(cfg.ini||'')+'.csv')}}
 $('bHist').onclick=openHist;
 
 /* ---- démarrage ---- */
